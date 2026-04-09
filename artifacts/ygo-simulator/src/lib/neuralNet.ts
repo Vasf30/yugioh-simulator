@@ -1,32 +1,15 @@
 import type { GameState, Card } from "./gameEngine";
-import { evaluateState } from "./gameEngine";
+import { evaluateState, playCard } from "./gameEngine";
 
 type Matrix = number[][];
 type Vector = number[];
 
-function relu(x: number): number {
-  return Math.max(0, x);
-}
-
-function dotVec(w: Matrix, x: Vector): Vector {
-  return w.map(row => row.reduce((sum, wi, i) => sum + wi * x[i], 0));
-}
-
-function addBias(v: Vector, b: Vector): Vector {
-  return v.map((x, i) => x + b[i]);
-}
-
-function applyRelu(v: Vector): Vector {
-  return v.map(relu);
-}
-
-function randn(size: number): number[] {
-  return Array.from({ length: size }, () => (Math.random() - 0.5) * 0.1);
-}
-
-function randMatrix(rows: number, cols: number): Matrix {
-  return Array.from({ length: rows }, () => randn(cols));
-}
+function relu(x: number): number { return Math.max(0, x); }
+function dotVec(w: Matrix, x: Vector): Vector { return w.map(row => row.reduce((s, wi, i) => s + wi * x[i], 0)); }
+function addBias(v: Vector, b: Vector): Vector { return v.map((x, i) => x + b[i]); }
+function applyRelu(v: Vector): Vector { return v.map(relu); }
+function randn(n: number): number[] { return Array.from({ length: n }, () => (Math.random() - 0.5) * 0.1); }
+function randMatrix(r: number, c: number): Matrix { return Array.from({ length: r }, () => randn(c)); }
 
 export interface NNWeights {
   w1: Matrix; b1: Vector;
@@ -37,13 +20,7 @@ export interface NNWeights {
 }
 
 export function initNN(): NNWeights {
-  return {
-    w1: randMatrix(32, 10), b1: randn(32),
-    w2: randMatrix(16, 32), b2: randn(16),
-    w3: randMatrix(1, 16), b3: randn(1),
-    trainSteps: 0,
-    totalLoss: 0,
-  };
+  return { w1: randMatrix(32, 12), b1: randn(32), w2: randMatrix(16, 32), b2: randn(16), w3: randMatrix(1, 16), b3: randn(1), trainSteps: 0, totalLoss: 0 };
 }
 
 const CARD_MAP: Record<string, number> = {
@@ -56,89 +33,56 @@ const CARD_MAP: Record<string, number> = {
 };
 
 export function encodeState(state: GameState): Vector {
-  const vec = new Array(10).fill(0);
-  for (const c of state.hand) {
-    const idx = CARD_MAP[c.name];
-    if (idx !== undefined) vec[idx] = (vec[idx] || 0) + 1;
-  }
-  for (const c of state.field) {
-    const idx = CARD_MAP[c.name];
-    if (idx !== undefined) vec[idx + 3] = (vec[idx + 3] || 0) + 1;
-  }
-  vec[9] = state.negates;
+  const vec = new Array(12).fill(0);
+  for (const c of state.hand) { const i = CARD_MAP[c.name]; if (i) vec[i] = (vec[i] || 0) + 1; }
+  for (const c of state.monsterZones) { if (c) { const i = CARD_MAP[c.name]; if (i) vec[i + 5] = (vec[i + 5] || 0) + 1; } }
+  vec[11] = state.negates;
   return vec;
 }
 
-export function forward(weights: NNWeights, x: Vector): number {
-  const h1 = applyRelu(addBias(dotVec(weights.w1, x), weights.b1));
-  const h2 = applyRelu(addBias(dotVec(weights.w2, h1), weights.b2));
-  const out = addBias(dotVec(weights.w3, h2), weights.b3);
-  return out[0];
+export function forward(w: NNWeights, x: Vector): number {
+  const h1 = applyRelu(addBias(dotVec(w.w1, x), w.b1));
+  const h2 = applyRelu(addBias(dotVec(w.w2, h1), w.b2));
+  return addBias(dotVec(w.w3, h2), w.b3)[0];
 }
 
-export function trainStep(weights: NNWeights, state: GameState): NNWeights {
+export function trainStep(w: NNWeights, state: GameState): NNWeights {
   const target = evaluateState(state);
-  const pred = forward(weights, encodeState(state));
+  const x = encodeState(state);
+  const pred = forward(w, x);
   const loss = (pred - target) ** 2;
   const lr = 0.001;
 
-  const x = encodeState(state);
-  const h1_pre = addBias(dotVec(weights.w1, x), weights.b1);
+  const h1_pre = addBias(dotVec(w.w1, x), w.b1);
   const h1 = applyRelu(h1_pre);
-  const h2_pre = addBias(dotVec(weights.w2, h1), weights.b2);
+  const h2_pre = addBias(dotVec(w.w2, h1), w.b2);
   const h2 = applyRelu(h2_pre);
 
   const dOut = 2 * (pred - target);
-
-  const dW3 = weights.w3.map((row, i) => row.map((_, j) => dOut * weights.b3[i] * h2[j]));
-  const db3 = [dOut];
-
-  const dH2 = weights.w3[0].map((_, j) => dOut * weights.w3[0][j]);
-  const dH2_act = dH2.map((d, j) => h2_pre[j] > 0 ? d : 0);
-
-  const dW2 = weights.w2.map((_, i) => h1.map((h, j) => dH2_act[i] * h));
-  const db2 = [...dH2_act];
-
-  const dH1 = weights.w2[0].map((_, j) => dH2_act.reduce((sum, d, i) => sum + d * weights.w2[i][j], 0));
-  const dH1_act = dH1.map((d, j) => h1_pre[j] > 0 ? d : 0);
-
-  const dW1 = weights.w1.map((_, i) => x.map((xi) => dH1_act[i] * xi));
-  const db1 = [...dH1_act];
-
-  const newW1 = weights.w1.map((row, i) => row.map((w, j) => w - lr * dW1[i][j]));
-  const newB1 = weights.b1.map((b, i) => b - lr * db1[i]);
-  const newW2 = weights.w2.map((row, i) => row.map((w, j) => w - lr * dW2[i][j]));
-  const newB2 = weights.b2.map((b, i) => b - lr * db2[i]);
-  const newW3 = dW3.map((row, i) => row.map((dw, j) => weights.w3[i][j] - lr * dw));
-  const newB3 = weights.b3.map((b, i) => b - lr * db3[i]);
+  const dH2 = w.w3[0].map((_, j) => dOut * w.w3[0][j]);
+  const dH2a = dH2.map((d, j) => h2_pre[j] > 0 ? d : 0);
+  const dH1 = w.w2[0].map((_, j) => dH2a.reduce((s, d, i) => s + d * w.w2[i][j], 0));
+  const dH1a = dH1.map((d, j) => h1_pre[j] > 0 ? d : 0);
 
   return {
-    w1: newW1, b1: newB1,
-    w2: newW2, b2: newB2,
-    w3: newW3, b3: newB3,
-    trainSteps: weights.trainSteps + 1,
-    totalLoss: weights.totalLoss + loss,
+    w1: w.w1.map((row, i) => row.map((v, j) => v - lr * dH1a[i] * x[j])),
+    b1: w.b1.map((b, i) => b - lr * dH1a[i]),
+    w2: w.w2.map((row, i) => row.map((v, j) => v - lr * dH2a[i] * h1[j])),
+    b2: w.b2.map((b, i) => b - lr * dH2a[i]),
+    w3: w.w3.map((row, i) => row.map((v, j) => v - lr * dOut * h2[j])),
+    b3: [w.b3[0] - lr * dOut],
+    trainSteps: w.trainSteps + 1,
+    totalLoss: w.totalLoss + loss,
   };
 }
 
-export function aiChoose(weights: NNWeights, state: GameState): Card | null {
+export function aiChoose(w: NNWeights, state: GameState): Card | null {
   if (state.hand.length === 0) return null;
-
-  let bestScore = -Infinity;
-  let bestCard: Card | null = null;
-
+  let best = -Infinity, bestCard: Card | null = null;
   for (const card of state.hand) {
-    const tempState: GameState = {
-      ...state,
-      hand: state.hand.filter(c => c.id !== card.id),
-      field: [...state.field],
-    };
-    const score = forward(weights, encodeState(tempState));
-    if (score > bestScore) {
-      bestScore = score;
-      bestCard = card;
-    }
+    const next = playCard(state, card);
+    const score = forward(w, encodeState(next));
+    if (score > best) { best = score; bestCard = card; }
   }
-
   return bestCard;
 }

@@ -1,127 +1,156 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Cpu, RefreshCw, Play, ChevronDown, Zap, Shield, Layers } from "lucide-react";
+import { Cpu, RefreshCw, Play, ChevronRight, Swords, Shield } from "lucide-react";
 import type { GameState, Card } from "@/lib/gameEngine";
-import { initGame, playCard, nextTurn, isWinState } from "@/lib/gameEngine";
+import { initGame, playCard, nextTurn, isWinState, CARD_IMAGE_URL } from "@/lib/gameEngine";
 import type { NNWeights } from "@/lib/neuralNet";
 import { initNN, trainStep, aiChoose, forward, encodeState } from "@/lib/neuralNet";
 
-function CardPill({ card, onClick, disabled }: { card: Card; onClick?: () => void; disabled?: boolean }) {
-  const typeIcon =
-    card.cardType === "monster" ? "M" :
-    card.cardType === "spell" ? "S" :
-    card.cardType === "trap" ? "T" : "F";
-  const typeColor =
-    card.cardType === "monster" ? "from-violet-600 to-purple-700" :
-    card.cardType === "spell" ? "from-blue-600 to-cyan-700" :
-    card.cardType === "trap" ? "from-rose-600 to-red-700" :
-    "from-teal-600 to-cyan-700";
+function CardImage({ card, size = "sm", glow }: { card: Card; size?: "xs" | "sm" | "md" | "lg"; glow?: boolean }) {
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState(false);
+  const sizeMap = { xs: "w-10 h-14", sm: "w-14 h-20", md: "w-20 h-28", lg: "w-24 h-34" };
+  const typeGlow = card.cardType === "monster" ? "shadow-violet-600/60"
+    : card.cardType === "spell" ? "shadow-teal-500/60"
+    : card.cardType === "fusion" ? "shadow-cyan-500/70"
+    : "shadow-red-500/60";
 
   return (
-    <motion.button
-      data-testid={`card-${card.id}`}
-      whileHover={!disabled ? { scale: 1.06, y: -6 } : undefined}
-      whileTap={!disabled ? { scale: 0.96 } : undefined}
-      onClick={onClick}
-      disabled={disabled}
-      className={`relative flex flex-col items-center w-24 rounded-xl border overflow-hidden cursor-pointer select-none
-        ${disabled ? "opacity-50 cursor-not-allowed" : "hover:shadow-lg hover:shadow-black/40"}
-        border-white/10 transition-shadow`}
-      style={{ background: `linear-gradient(160deg, ${card.color}cc, ${card.color}44)` }}
-    >
-      <div className={`w-full py-1 px-2 bg-gradient-to-r ${typeColor} text-xs font-bold text-white flex items-center gap-1`}>
-        <span className="text-[10px] font-black opacity-80">[{typeIcon}]</span>
-        <span className="truncate text-[10px]">{card.cardType.toUpperCase()}</span>
-      </div>
-      <div className="p-2 text-center">
-        <div className="text-[11px] font-bold text-white leading-tight">{card.name}</div>
-      </div>
-      <div className="w-full px-2 pb-2">
-        <p className="text-[9px] text-white/60 leading-tight line-clamp-3">{card.description}</p>
-      </div>
-    </motion.button>
+    <div className={`${sizeMap[size]} relative rounded overflow-hidden ${glow ? `shadow-lg ${typeGlow}` : ""} flex-shrink-0`}>
+      {!loaded && !error && (
+        <div className="absolute inset-0 bg-gradient-to-br from-slate-800 to-slate-900 animate-pulse rounded" />
+      )}
+      {error ? (
+        <div className="absolute inset-0 bg-gradient-to-br from-slate-800 to-slate-700 rounded flex items-center justify-center">
+          <span className="text-[8px] text-slate-400 text-center px-1 leading-tight">{card.name}</span>
+        </div>
+      ) : (
+        <img
+          src={CARD_IMAGE_URL(card.imageId)}
+          alt={card.name}
+          className={`w-full h-full object-cover rounded transition-opacity duration-300 ${loaded ? "opacity-100" : "opacity-0"}`}
+          onLoad={() => setLoaded(true)}
+          onError={() => setError(true)}
+          draggable={false}
+        />
+      )}
+    </div>
   );
 }
 
-function FieldCard({ card }: { card: Card }) {
-  const typeColor =
-    card.cardType === "monster" ? "from-violet-900 to-purple-800" :
-    card.cardType === "spell" ? "from-blue-900 to-cyan-800" :
-    card.cardType === "trap" ? "from-rose-900 to-red-800" :
-    "from-teal-900 to-cyan-800";
+function FaceDownCard({ size = "sm" }: { size?: "xs" | "sm" | "md" }) {
+  const sizeMap = { xs: "w-10 h-14", sm: "w-14 h-20", md: "w-20 h-28" };
+  return (
+    <div className={`${sizeMap[size]} rounded overflow-hidden flex-shrink-0`}
+      style={{ background: "linear-gradient(135deg, #1a237e 0%, #0d1b6e 50%, #1a237e 100%)", border: "1px solid #3949ab" }}>
+      <div className="w-full h-full flex items-center justify-center"
+        style={{ backgroundImage: "repeating-linear-gradient(45deg, transparent, transparent 3px, rgba(255,255,255,0.04) 3px, rgba(255,255,255,0.04) 6px)" }}>
+        <div className="w-4/5 h-4/5 rounded border border-indigo-500/40 flex items-center justify-center">
+          <div className="w-1/2 h-1/2 rounded-full border border-indigo-400/30" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ZoneSlot({ card, label, onClick, highlight, empty = true }: {
+  card: Card | null;
+  label?: string;
+  onClick?: () => void;
+  highlight?: boolean;
+  empty?: boolean;
+}) {
   return (
     <motion.div
-      initial={{ scale: 0.5, opacity: 0 }}
-      animate={{ scale: 1, opacity: 1 }}
-      className={`relative flex flex-col items-center w-20 rounded-lg border border-white/15 overflow-hidden`}
-      style={{ background: `linear-gradient(160deg, ${card.color}bb, ${card.color}33)` }}
+      data-testid={`zone-${label}`}
+      whileHover={onClick ? { scale: 1.05 } : undefined}
+      whileTap={onClick ? { scale: 0.97 } : undefined}
+      onClick={onClick}
+      className={`relative w-[60px] h-[84px] rounded-lg flex items-center justify-center flex-shrink-0
+        ${onClick ? "cursor-pointer" : "cursor-default"}
+        ${highlight ? "ring-2 ring-yellow-400/60" : ""}
+        ${!card ? "border-2 border-dashed border-white/10 bg-white/3" : ""}
+        transition-all`}
     >
-      <div className={`w-full py-0.5 px-1 bg-gradient-to-r ${typeColor} text-[9px] font-bold text-white/80`}>
-        {card.cardType.toUpperCase()}
-      </div>
-      <div className="p-1.5 text-center">
-        <div className="text-[10px] font-bold text-white leading-tight">{card.name}</div>
-      </div>
-      {card.cardType === "fusion" && (
-        <div className="absolute top-0 right-0 w-2 h-2 bg-cyan-400 rounded-bl-lg" />
+      {card ? (
+        <motion.div initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="relative">
+          <CardImage card={card} size="sm" glow />
+          {card.atk !== undefined && (
+            <div className="absolute bottom-0 left-0 right-0 bg-black/75 text-center text-[8px] font-bold text-yellow-300 py-0.5 rounded-b">
+              {card.atk}/{card.def}
+            </div>
+          )}
+        </motion.div>
+      ) : (
+        <div className="text-[9px] text-white/20 text-center leading-tight px-1">{label}</div>
       )}
     </motion.div>
   );
 }
 
-function LogPanel({ entries }: { entries: GameState["log"] }) {
-  const bottomRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [entries]);
-
-  const colorMap = {
-    play: "text-green-400",
-    negate: "text-red-400",
-    special: "text-cyan-400",
-    info: "text-slate-300",
-    ai: "text-yellow-400",
-    win: "text-emerald-400 font-bold",
-  };
-
+function HandCard({ card, onClick, disabled }: { card: Card; onClick: () => void; disabled?: boolean }) {
+  const [hovered, setHovered] = useState(false);
   return (
-    <div className="h-48 overflow-y-auto rounded-xl bg-black/40 border border-white/10 p-3 space-y-1 scrollbar-thin">
-      {entries.map((e, i) => (
-        <motion.div
-          key={i}
-          initial={{ opacity: 0, x: -8 }}
-          animate={{ opacity: 1, x: 0 }}
-          className={`text-xs ${colorMap[e.type]} font-mono`}
-        >
-          <span className="text-white/30 mr-1">&gt;</span>{e.message}
-        </motion.div>
-      ))}
-      <div ref={bottomRef} />
-    </div>
+    <motion.div
+      data-testid={`hand-${card.id}`}
+      initial={{ y: 40, opacity: 0 }}
+      animate={{ y: 0, opacity: 1 }}
+      exit={{ y: 40, opacity: 0 }}
+      whileHover={!disabled ? { y: -28, scale: 1.08, zIndex: 50 } : undefined}
+      whileTap={!disabled ? { scale: 0.95 } : undefined}
+      onClick={!disabled ? onClick : undefined}
+      onHoverStart={() => setHovered(true)}
+      onHoverEnd={() => setHovered(false)}
+      className={`relative cursor-pointer flex-shrink-0 ${disabled ? "opacity-50 cursor-not-allowed" : ""}`}
+      style={{ marginLeft: "-8px" }}
+    >
+      <div className={`rounded-lg overflow-hidden transition-shadow ${hovered ? "shadow-xl shadow-violet-500/40" : "shadow-md shadow-black/50"}`}
+        style={{ width: 56, height: 80 }}>
+        <img
+          src={CARD_IMAGE_URL(card.imageId)}
+          alt={card.name}
+          className="w-full h-full object-cover"
+          draggable={false}
+          onError={e => { (e.target as HTMLImageElement).style.display = "none"; }}
+        />
+      </div>
+      <AnimatePresence>
+        {hovered && !disabled && (
+          <motion.div
+            initial={{ opacity: 0, y: 8, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 4, scale: 0.9 }}
+            className="absolute bottom-[90px] left-1/2 -translate-x-1/2 z-50 w-40 rounded-lg bg-slate-900 border border-white/20 p-2 pointer-events-none shadow-2xl"
+          >
+            <div className="text-[11px] font-bold text-white leading-tight mb-1">{card.name}</div>
+            {card.atk !== undefined && (
+              <div className="text-[10px] text-yellow-400 font-mono">ATK/{card.atk} DEF/{card.def}</div>
+            )}
+            <p className="text-[9px] text-white/50 mt-1 leading-snug">{card.description}</p>
+            <div className="mt-1 text-[9px] font-semibold uppercase tracking-wider"
+              style={{ color: card.cardType === "monster" ? "#a78bfa" : card.cardType === "spell" ? "#67e8f9" : card.cardType === "fusion" ? "#22d3ee" : "#f87171" }}>
+              {card.cardType}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
   );
 }
 
-function NNDisplay({ weights }: { weights: NNWeights }) {
-  const avgLoss = weights.trainSteps > 0 ? (weights.totalLoss / weights.trainSteps).toFixed(2) : "—";
+function LogPanel({ entries }: { entries: GameState["log"] }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => { ref.current?.scrollIntoView({ behavior: "smooth" }); }, [entries]);
+  const color = { play: "#4ade80", negate: "#f87171", special: "#67e8f9", info: "#94a3b8", ai: "#fbbf24", win: "#34d399" };
   return (
-    <div className="rounded-xl bg-black/40 border border-white/10 p-3 space-y-2">
-      <div className="flex items-center gap-2 text-xs text-white/70 font-semibold uppercase tracking-wider">
-        <Cpu size={12} className="text-cyan-400" /> Neural Network
-      </div>
-      <div className="grid grid-cols-3 gap-2">
-        <div className="rounded-lg bg-white/5 p-2 text-center">
-          <div className="text-[10px] text-white/50">Train Steps</div>
-          <div className="text-sm font-bold text-cyan-400">{weights.trainSteps}</div>
+    <div className="h-full overflow-y-auto space-y-0.5 scrollbar-thin pr-1">
+      {entries.map((e, i) => (
+        <div key={i} className="flex gap-1.5 text-[10px] font-mono leading-relaxed">
+          <span className="text-white/20 flex-shrink-0">›</span>
+          <span style={{ color: color[e.type] }}>{e.message}</span>
         </div>
-        <div className="rounded-lg bg-white/5 p-2 text-center">
-          <div className="text-[10px] text-white/50">Avg Loss</div>
-          <div className="text-sm font-bold text-yellow-400">{avgLoss}</div>
-        </div>
-        <div className="rounded-lg bg-white/5 p-2 text-center">
-          <div className="text-[10px] text-white/50">Architecture</div>
-          <div className="text-sm font-bold text-purple-400">10→32→16→1</div>
-        </div>
-      </div>
+      ))}
+      <div ref={ref} />
     </div>
   );
 }
@@ -131,237 +160,325 @@ export default function Simulator() {
   const [weights, setWeights] = useState<NNWeights>(initNN);
   const [aiThinking, setAiThinking] = useState(false);
   const [gameOver, setGameOver] = useState(false);
+  const [selectedCard, setSelectedCard] = useState<Card | null>(null);
+
+  const finishTurn = useCallback((state: GameState, w: NNWeights) => {
+    if (isWinState(state)) {
+      setGameOver(true);
+      setGame({ ...state, log: [...state.log, { message: "Optimal board complete! Mirrorjade with negate up!", type: "win", timestamp: Date.now() }] });
+    } else {
+      setGame(state);
+    }
+    setWeights(w);
+  }, []);
 
   const handlePlayCard = useCallback((card: Card) => {
     if (gameOver) return;
-    const { newState } = playCard(game, card);
+    const newState = playCard(game, card);
     const w2 = trainStep(weights, newState);
-    setWeights(w2);
-    if (isWinState(newState)) {
-      setGameOver(true);
-      setGame({ ...newState, log: [...newState.log, { message: "Optimal board achieved! Mirrorjade with negates!", type: "win", timestamp: Date.now() }] });
-    } else {
-      setGame(newState);
-    }
-  }, [game, weights, gameOver]);
+    setSelectedCard(null);
+    finishTurn(newState, w2);
+  }, [game, weights, gameOver, finishTurn]);
 
   const handleAiTurn = useCallback(async () => {
     if (aiThinking || gameOver) return;
     setAiThinking(true);
-
-    await new Promise(r => setTimeout(r, 500));
+    await new Promise(r => setTimeout(r, 600));
 
     let state = game;
     let w = weights;
-    let moved = false;
 
     const chosen = aiChoose(w, state);
     if (chosen) {
       const score = forward(w, encodeState(state));
-      state = { ...state, log: [...state.log, { message: `AI evaluates board score: ${score.toFixed(1)}. Playing: ${chosen.name}`, type: "ai", timestamp: Date.now() }] };
-      const { newState } = playCard(state, chosen);
-      w = trainStep(w, newState);
-      state = newState;
-      moved = true;
-    }
-
-    if (!moved) {
-      state = { ...state, log: [...state.log, { message: "AI: No playable card found. Passing turn.", type: "ai", timestamp: Date.now() }] };
-    }
-
-    if (isWinState(state)) {
-      setGameOver(true);
-      state = { ...state, log: [...state.log, { message: "Optimal board achieved! Mirrorjade with negates!", type: "win", timestamp: Date.now() }] };
+      state = { ...state, log: [...state.log, { message: `AI (score ${score.toFixed(0)}) plays: ${chosen.name}`, type: "ai", timestamp: Date.now() }] };
+      state = playCard(state, chosen);
+      w = trainStep(w, state);
     } else {
-      state = nextTurn(state);
+      state = { ...state, log: [...state.log, { message: "AI: No playable card. Advancing turn.", type: "ai", timestamp: Date.now() }] };
     }
 
-    setWeights(w);
-    setGame(state);
+    if (!isWinState(state)) state = nextTurn(state);
     setAiThinking(false);
-  }, [game, weights, aiThinking, gameOver]);
+    finishTurn(state, w);
+  }, [game, weights, aiThinking, gameOver, finishTurn]);
 
   const handleReset = useCallback(() => {
     setGame(initGame());
     setGameOver(false);
+    setSelectedCard(null);
   }, []);
 
-  const handleNewGame = useCallback(() => {
+  const handleFullReset = useCallback(() => {
     setGame(initGame());
     setWeights(initNN());
     setGameOver(false);
+    setSelectedCard(null);
   }, []);
 
-  const hasMirrorjade = game.field.some(c => c.name === "Mirrorjade the Iceblade Dragon");
+  const hasMirrorjade = game.monsterZones.some(c => c?.name === "Mirrorjade the Iceblade Dragon");
+  const avgLoss = weights.trainSteps > 0 ? (weights.totalLoss / weights.trainSteps).toFixed(1) : "—";
+  const boardScore = Math.round(forward(weights, encodeState(game)));
 
   return (
-    <div className="min-h-screen bg-[#0d0f1a] text-white flex flex-col">
-      <header className="border-b border-white/10 px-6 py-3 flex items-center justify-between bg-black/40">
+    <div className="min-h-screen flex flex-col bg-[#0a0c14] text-white select-none overflow-hidden">
+      {/* Header */}
+      <header className="flex items-center justify-between px-4 py-2 border-b border-white/8 bg-black/50 z-10 flex-shrink-0">
         <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-violet-600 to-cyan-500 flex items-center justify-center">
-            <Layers size={16} className="text-white" />
+          <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-violet-600 to-cyan-500 flex items-center justify-center">
+            <Swords size={14} />
           </div>
           <div>
-            <h1 className="text-sm font-bold text-white">YGO AI Simulator</h1>
-            <p className="text-[10px] text-white/40">Branded/Despia · Neural Network AI</p>
+            <span className="text-sm font-bold">YGO AI Simulator</span>
+            <span className="text-[10px] text-white/30 ml-2">Branded/Despia</span>
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 border border-white/10">
-            <span className="text-[10px] text-white/50">Turn</span>
-            <span className="text-sm font-bold text-white">{game.turn}</span>
-          </div>
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 border border-white/10">
-            <Shield size={12} className="text-cyan-400" />
-            <span className="text-sm font-bold text-white">{game.negates}</span>
-            <span className="text-[10px] text-white/50">negates</span>
-          </div>
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 border border-white/10">
-            <ChevronDown size={12} className="text-purple-400" />
-            <span className="text-sm font-bold text-white">{game.deck.length}</span>
-            <span className="text-[10px] text-white/50">deck</span>
-          </div>
+          <Pill label="Turn" value={String(game.turn)} color="white" />
+          <Pill label="Negates" value={String(game.negates)} color="cyan" icon={<Shield size={10} />} />
+          <Pill label="Deck" value={String(game.deck.length)} color="violet" />
+          <Pill label="NN Score" value={String(boardScore)} color="yellow" />
         </div>
       </header>
 
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-0">
-        <main className="p-6 space-y-6 overflow-auto">
-          {gameOver && (
-            <motion.div
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              className="rounded-xl bg-gradient-to-r from-emerald-900/60 to-teal-900/60 border border-emerald-500/30 p-4 text-center"
-            >
-              <div className="text-2xl font-black text-emerald-400">Victory!</div>
-              <div className="text-sm text-emerald-300/80 mt-1">Optimal board achieved. The AI conquered the field.</div>
-              <div className="flex justify-center gap-2 mt-3">
-                <button onClick={handleReset} data-testid="button-reset" className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition-colors">
-                  New Round
-                </button>
-                <button onClick={handleNewGame} data-testid="button-new-game" className="px-4 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-sm font-semibold transition-colors">
-                  Full Reset
-                </button>
+      <div className="flex flex-1 overflow-hidden">
+        {/* Main duel field */}
+        <main className="flex-1 flex flex-col overflow-hidden p-3 gap-2">
+
+          {/* Win banner */}
+          <AnimatePresence>
+            {gameOver && (
+              <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+                className="rounded-xl bg-gradient-to-r from-emerald-900/70 to-teal-900/70 border border-emerald-400/30 px-4 py-2 flex items-center justify-between flex-shrink-0">
+                <div>
+                  <div className="text-lg font-black text-emerald-400">Victory! Optimal Board Achieved</div>
+                  <div className="text-xs text-emerald-300/70">Mirrorjade with {game.negates} negate(s) ready.</div>
+                </div>
+                <div className="flex gap-2">
+                  <button onClick={handleReset} data-testid="button-reset"
+                    className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors">New Round</button>
+                  <button onClick={handleFullReset} data-testid="button-full-reset"
+                    className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-bold transition-colors">Full Reset</button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Duel Mat */}
+          <div className="flex-1 rounded-2xl overflow-hidden flex flex-col gap-px"
+            style={{
+              background: "radial-gradient(ellipse at 50% 50%, #0d2a2a 0%, #091820 40%, #06101a 100%)",
+              border: "1px solid rgba(255,255,255,0.07)",
+              boxShadow: "inset 0 0 80px rgba(0,100,150,0.08), 0 0 40px rgba(0,0,0,0.6)"
+            }}>
+            {/* Center divider line */}
+            <div className="relative flex flex-col h-full">
+              {/* OPPONENT FIELD — top half */}
+              <div className="flex-1 flex flex-col justify-end px-4 pb-2 gap-1">
+                {/* Opponent Spell/Trap Row (facing us — reversed order) */}
+                <div className="flex items-center gap-1 justify-center">
+                  <div className="w-[60px] h-[84px]" /> {/* spacer for field zone */}
+                  {[0,1,2,3,4].map(i => (
+                    <div key={i} className="w-[60px] h-[84px] rounded-lg border-2 border-dashed border-white/6 bg-white/2 flex items-center justify-center">
+                      <span className="text-[8px] text-white/15">S/T</span>
+                    </div>
+                  ))}
+                  <div className="flex flex-col gap-1 ml-2">
+                    <div className="w-[60px] h-[40px] rounded border border-white/8 bg-white/3 flex items-center justify-center">
+                      <span className="text-[8px] text-white/20">GY</span>
+                    </div>
+                    <div className="w-[60px] h-[40px] rounded border border-white/8 bg-white/3 flex items-center justify-center">
+                      <span className="text-[8px] text-white/20">EX</span>
+                    </div>
+                  </div>
+                </div>
+                {/* Opponent Monster Row */}
+                <div className="flex items-center gap-1 justify-center">
+                  <div className="w-[60px] h-[84px]" /> {/* field zone placeholder */}
+                  {[0,1,2,3,4].map(i => (
+                    <div key={i} className="w-[60px] h-[84px] rounded-lg border-2 border-dashed border-white/6 bg-white/2 flex items-center justify-center">
+                      <span className="text-[8px] text-white/15">MON</span>
+                    </div>
+                  ))}
+                  <div className="w-[60px] h-[84px]" /> {/* spacer for extra deck side */}
+                </div>
               </div>
-            </motion.div>
-          )}
 
-          <section>
-            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-white/40 mb-3 flex items-center gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-teal-400" />
-              Field ({game.field.length} cards)
-              {hasMirrorjade && <span className="ml-2 px-2 py-0.5 rounded-full bg-teal-900/60 border border-teal-500/30 text-[10px] text-teal-300 font-bold">MIRRORJADE ACTIVE</span>}
-            </h2>
-            <div className="min-h-[120px] rounded-xl border border-white/8 bg-white/3 flex flex-wrap gap-2 p-3 items-start">
-              <AnimatePresence>
-                {game.field.length === 0 ? (
-                  <div className="flex-1 flex items-center justify-center text-white/20 text-sm italic">Field is empty</div>
-                ) : (
-                  game.field.map(card => <FieldCard key={card.id} card={card} />)
-                )}
-              </AnimatePresence>
+              {/* Center line */}
+              <div className="h-px w-full" style={{ background: "linear-gradient(90deg, transparent, rgba(255,255,255,0.06) 20%, rgba(99,179,237,0.15) 50%, rgba(255,255,255,0.06) 80%, transparent)" }} />
+
+              {/* PLAYER FIELD — bottom half */}
+              <div className="flex-1 flex flex-col justify-start px-4 pt-2 gap-1">
+                {/* Player Monster Row */}
+                <div className="flex items-center gap-1 justify-center">
+                  {/* Field Zone */}
+                  <div className="w-[60px] h-[84px] rounded-lg border-2 border-dashed border-amber-400/15 bg-amber-900/5 flex items-center justify-center flex-shrink-0">
+                    <span className="text-[8px] text-amber-400/25 text-center leading-tight">FIELD<br/>ZONE</span>
+                  </div>
+                  {game.monsterZones.map((card, i) => (
+                    <ZoneSlot key={i} card={card} label="MON" highlight={hasMirrorjade && card?.name === "Mirrorjade the Iceblade Dragon"} />
+                  ))}
+                  {/* Extra Deck + GY */}
+                  <div className="flex flex-col gap-1 ml-2">
+                    <div className="w-[60px] h-[40px] rounded border border-white/10 bg-white/4 flex items-center justify-center flex-shrink-0 relative">
+                      {game.graveyard.length > 0 ? (
+                        <div className="relative w-full h-full flex items-center justify-center overflow-hidden rounded">
+                          <img
+                            src={CARD_IMAGE_URL(game.graveyard[game.graveyard.length - 1].imageId)}
+                            alt="GY"
+                            className="w-full h-full object-cover opacity-70"
+                          />
+                          <div className="absolute inset-0 flex items-center justify-center bg-black/30">
+                            <span className="text-[8px] font-bold text-white/80">GY {game.graveyard.length}</span>
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="text-[8px] text-white/25">GY</span>
+                      )}
+                    </div>
+                    <div className="w-[60px] h-[40px] rounded border border-violet-500/20 bg-violet-900/10 flex items-center justify-center flex-shrink-0">
+                      <span className="text-[8px] text-violet-300/40">EX {game.extraDeck.length}</span>
+                    </div>
+                  </div>
+                </div>
+                {/* Player Spell/Trap Row */}
+                <div className="flex items-center gap-1 justify-center">
+                  <div className="w-[60px] h-[84px]" /> {/* spacer */}
+                  {game.spellTrapZones.map((card, i) => (
+                    <ZoneSlot key={i} card={card} label="S/T" />
+                  ))}
+                  <div className="w-[60px] h-[84px]" /> {/* spacer */}
+                </div>
+              </div>
             </div>
-          </section>
+          </div>
 
-          <section>
-            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-white/40 mb-3 flex items-center gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-violet-400" />
-              Hand ({game.hand.length} cards)
-              <span className="text-[10px] text-white/25 normal-case ml-1">— click a card to play it manually</span>
-            </h2>
-            <div className="flex flex-wrap gap-3">
-              <AnimatePresence>
-                {game.hand.length === 0 ? (
-                  <div className="text-white/20 text-sm italic p-3">No cards in hand</div>
-                ) : (
-                  game.hand.map(card => (
-                    <CardPill
-                      key={card.id}
-                      card={card}
-                      onClick={() => handlePlayCard(card)}
-                      disabled={gameOver}
-                    />
-                  ))
-                )}
-              </AnimatePresence>
+          {/* Hand Area */}
+          <div className="flex-shrink-0">
+            <div className="text-[10px] text-white/30 font-semibold uppercase tracking-wider mb-2 flex items-center gap-2">
+              <span>Your Hand</span>
+              <span className="px-1.5 py-0.5 rounded bg-white/8 text-white/50">{game.hand.length}</span>
+              {!gameOver && <span className="text-white/20 normal-case">— hover to preview, click to play</span>}
             </div>
-          </section>
-
-          {game.graveyard.length > 0 && (
-            <section>
-              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-white/40 mb-3 flex items-center gap-2">
-                <span className="w-1.5 h-1.5 rounded-full bg-slate-500" />
-                Graveyard ({game.graveyard.length})
-              </h2>
-              <div className="flex flex-wrap gap-2">
-                {game.graveyard.map((c, i) => (
-                  <div key={`${c.id}-${i}`} className="text-[10px] text-white/40 px-2 py-1 rounded bg-white/5 border border-white/8">{c.name}</div>
+            <div className="flex items-end justify-center min-h-[96px] pb-1 relative">
+              <AnimatePresence mode="popLayout">
+                {game.hand.map(card => (
+                  <HandCard key={card.id} card={card} onClick={() => handlePlayCard(card)} disabled={gameOver} />
                 ))}
-              </div>
-            </section>
-          )}
+                {game.hand.length === 0 && (
+                  <motion.div key="empty" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-white/20 text-sm italic self-center">
+                    No cards in hand
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          </div>
 
-          <div className="flex gap-3">
+          {/* Action buttons */}
+          <div className="flex gap-2 flex-shrink-0">
             <motion.button
               data-testid="button-ai-turn"
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
+              whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }}
               onClick={handleAiTurn}
               disabled={aiThinking || gameOver}
-              className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-600 hover:from-violet-500 hover:to-cyan-500 text-white text-sm font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+              className="flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm text-white bg-gradient-to-r from-violet-600 to-cyan-600 hover:from-violet-500 hover:to-cyan-500 disabled:opacity-50 transition-all"
             >
-              {aiThinking ? <><RefreshCw size={14} className="animate-spin" /> AI Thinking...</> : <><Cpu size={14} /> Run AI Turn</>}
+              {aiThinking
+                ? <><RefreshCw size={14} className="animate-spin" /> AI Thinking...</>
+                : <><Cpu size={14} /> Run AI Turn</>}
             </motion.button>
             <motion.button
               data-testid="button-next-turn"
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
+              whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }}
               onClick={() => !gameOver && setGame(nextTurn(game))}
               disabled={gameOver}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-white text-sm font-semibold transition-all border border-white/10 disabled:opacity-50"
+              className="flex items-center gap-2 px-4 py-2.5 rounded-xl font-semibold text-sm text-white bg-white/10 hover:bg-white/15 border border-white/10 disabled:opacity-50 transition-all"
             >
               <Play size={14} /> Next Turn
             </motion.button>
             <motion.button
               data-testid="button-reset-game"
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
+              whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }}
               onClick={handleReset}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-white/60 hover:text-white text-sm font-semibold transition-all border border-white/10"
+              className="flex items-center gap-2 px-4 py-2.5 rounded-xl font-semibold text-sm text-white/60 hover:text-white bg-white/5 hover:bg-white/10 border border-white/8 transition-all"
             >
               <RefreshCw size={14} /> Reset
             </motion.button>
           </div>
         </main>
 
-        <aside className="border-l border-white/8 p-4 space-y-4 overflow-auto bg-black/20">
-          <NNDisplay weights={weights} />
-
-          <div className="rounded-xl bg-black/40 border border-white/10 p-3 space-y-2">
-            <div className="flex items-center gap-2 text-xs text-white/70 font-semibold uppercase tracking-wider">
-              <Zap size={12} className="text-yellow-400" /> Board Score
+        {/* Right panel */}
+        <aside className="w-72 flex-shrink-0 border-l border-white/8 bg-black/30 flex flex-col overflow-hidden">
+          {/* NN Stats */}
+          <div className="p-3 border-b border-white/8">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-white/40 mb-2 flex items-center gap-1.5">
+              <Cpu size={10} className="text-cyan-400" /> Neural Network
             </div>
-            <div className="text-3xl font-black text-yellow-400">
-              {Math.round(forward(weights, encodeState(game)))}
+            <div className="grid grid-cols-3 gap-1.5">
+              <StatBox label="Steps" value={String(weights.trainSteps)} color="cyan" />
+              <StatBox label="Avg Loss" value={avgLoss} color="yellow" />
+              <StatBox label="Board" value={String(boardScore)} color="violet" />
             </div>
-            <p className="text-[10px] text-white/40">NN-evaluated board position</p>
+            <div className="mt-2 text-[9px] text-white/25 font-mono text-center">Architecture: 12→32→16→1 MLP</div>
           </div>
 
-          <div className="rounded-xl bg-black/40 border border-white/10 p-3">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-white/40 mb-3">Battle Log</div>
+          {/* Graveyard preview */}
+          {game.graveyard.length > 0 && (
+            <div className="p-3 border-b border-white/8">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-white/30 mb-2">Graveyard ({game.graveyard.length})</div>
+              <div className="flex gap-1 flex-wrap">
+                {game.graveyard.slice(-5).map((c, i) => (
+                  <CardImage key={`${c.id}-${i}`} card={c} size="xs" />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Battle Log */}
+          <div className="flex-1 p-3 overflow-hidden flex flex-col">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-white/30 mb-2 flex items-center gap-1.5">
+              <ChevronRight size={10} /> Duel Log
+            </div>
             <LogPanel entries={game.log} />
           </div>
 
-          <div className="rounded-xl bg-black/40 border border-white/10 p-3 space-y-2">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-white/40 mb-2">How It Works</div>
-            <div className="space-y-1.5 text-[10px] text-white/50 leading-relaxed">
-              <p><span className="text-violet-400 font-semibold">Aluber</span> — 30% chance of Imperm negate. On success, searches Branded Fusion.</p>
-              <p><span className="text-blue-400 font-semibold">Branded Fusion</span> — 30% Ash Blossom negate. On success, summons Mirrorjade and grants a negate.</p>
-              <p><span className="text-cyan-400 font-semibold">Mirrorjade</span> — Fusion monster. Contributes to the optimal end board.</p>
-              <p><span className="text-yellow-400 font-semibold">Neural Net</span> — 10→32→16→1 MLP trained on board evaluations each turn.</p>
-            </div>
+          {/* Legend */}
+          <div className="p-3 border-t border-white/8 space-y-1.5">
+            <div className="text-[9px] text-white/20 font-semibold uppercase tracking-wider">Card Interactions</div>
+            {[
+              { name: "Aluber", color: "#a78bfa", desc: "30% Imperm negate → searches Branded Fusion" },
+              { name: "Branded Fusion", color: "#67e8f9", desc: "30% Ash Blossom → Fusion Summons Mirrorjade" },
+              { name: "Mirrorjade", color: "#22d3ee", desc: "3000 ATK Fusion. Goal card." },
+            ].map(r => (
+              <div key={r.name} className="flex gap-1.5 items-start">
+                <span className="text-[9px] font-bold flex-shrink-0" style={{ color: r.color }}>{r.name}</span>
+                <span className="text-[9px] text-white/30 leading-tight">{r.desc}</span>
+              </div>
+            ))}
           </div>
         </aside>
       </div>
+    </div>
+  );
+}
+
+function Pill({ label, value, color, icon }: { label: string; value: string; color: string; icon?: React.ReactNode }) {
+  const colors: Record<string, string> = { white: "text-white", cyan: "text-cyan-400", violet: "text-violet-400", yellow: "text-yellow-400" };
+  return (
+    <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white/5 border border-white/8">
+      {icon}
+      <span className="text-[10px] text-white/40">{label}</span>
+      <span className={`text-xs font-bold ${colors[color] || "text-white"}`}>{value}</span>
+    </div>
+  );
+}
+
+function StatBox({ label, value, color }: { label: string; value: string; color: string }) {
+  const colors: Record<string, string> = { cyan: "text-cyan-400", yellow: "text-yellow-400", violet: "text-violet-400" };
+  return (
+    <div className="rounded-lg bg-white/5 p-2 text-center">
+      <div className="text-[9px] text-white/35">{label}</div>
+      <div className={`text-sm font-bold ${colors[color]}`}>{value}</div>
     </div>
   );
 }
