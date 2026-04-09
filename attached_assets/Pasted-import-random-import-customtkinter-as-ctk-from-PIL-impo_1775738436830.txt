@@ -1,0 +1,276 @@
+import random
+import customtkinter as ctk
+from PIL import Image
+import torch
+import torch.nn as nn
+import torch.optim as optim
+
+# =========================================
+# YUGIOH AI WITH FIXES + BETTER TRAINING + DEBUG
+# =========================================
+
+# -----------------------------
+# CARD SYSTEM
+# -----------------------------
+
+class Card:
+    def __init__(self, name, card_type, image_path=None):
+        self.name = name
+        self.card_type = card_type
+        self.image_path = image_path
+
+    def __repr__(self):
+        return self.name
+
+
+# -----------------------------
+# GAME STATE
+# -----------------------------
+
+class GameState:
+    def __init__(self, deck):
+        self.deck = deck
+        self.hand = []
+        self.field = []
+        self.negates = 0
+
+    def copy(self):
+        new = GameState(self.deck.copy())
+        new.hand = self.hand.copy()
+        new.field = self.field.copy()
+        new.negates = self.negates
+        return new
+
+    def start(self):
+        random.shuffle(self.deck)
+        self.hand = self.deck[:5]
+        self.deck = self.deck[5:]
+
+    def play(self, card):
+        if card not in self.hand:
+            return
+
+        self.hand.remove(card)
+
+        # --- IMperm check (monster negate) ---
+        if card.name == "Aluber" and random.random() < 0.3:
+            print("❌ Imperm negated Aluber")
+            return
+
+        self.field.append(card)
+
+        # Branded logic
+        if card.name == "Aluber":
+            self.hand.append(Card("Branded Fusion", "spell", "bf.png"))
+
+        elif card.name == "Branded Fusion":
+            # Ash Blossom simulation
+            if random.random() < 0.3:
+                print("❌ Ash Blossom negated Branded Fusion")
+                return
+
+            self.field.append(Card("Mirrorjade", "fusion", "mj.png"))
+            self.negates += 1
+
+
+# -----------------------------
+# STATE ENCODING (FOR NN)
+# -----------------------------
+
+card_map = {
+    "Aluber": 1,
+    "Branded Fusion": 2,
+    "Mirrorjade": 3
+}
+
+
+def encode_state(state):
+    vec = [0]*10
+
+    for c in state.hand:
+        if c.name in card_map:
+            vec[card_map[c.name]] += 1
+
+    for c in state.field:
+        if c.name in card_map:
+            vec[card_map[c.name]+3] += 1
+
+    vec[9] = state.negates
+    return torch.tensor(vec, dtype=torch.float32)
+
+
+# -----------------------------
+# HEURISTIC EVALUATION (FOR TRAINING TARGET)
+# -----------------------------
+
+def evaluate(state):
+    score = 0
+    score += len(state.field) * 10
+    score += state.negates * 30
+
+    if any(c.name == "Mirrorjade" for c in state.field):
+        score += 50
+
+    return score
+
+
+# -----------------------------
+# NEURAL NETWORK
+# -----------------------------
+
+class EvaluatorNN(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.model = nn.Sequential(
+            nn.Linear(10, 32),
+            nn.ReLU(),
+            nn.Linear(32, 16),
+            nn.ReLU(),
+            nn.Linear(16, 1)
+        )
+
+    def forward(self, x):
+        return self.model(x)
+
+
+model = EvaluatorNN()
+optimizer = optim.Adam(model.parameters(), lr=0.001)
+loss_fn = nn.MSELoss()
+
+
+# -----------------------------
+# TRAINING (FIXED)
+# -----------------------------
+
+def train_step(state):
+    target = evaluate(state)  # ✅ FIXED (no more random)
+    pred = model(encode_state(state))
+
+    loss = loss_fn(pred, torch.tensor([target], dtype=torch.float32))
+    optimizer.zero_grad()
+    loss.backward()
+    optimizer.step()
+
+
+# -----------------------------
+# AI USING NN
+# -----------------------------
+
+class AI:
+    def choose(self, state):
+        best_score = -1e9
+        best_card = None
+
+        for card in state.hand:
+            temp = state.copy()
+            temp.play(card)
+
+            score = model(encode_state(temp)).item()
+
+            if score > best_score:
+                best_score = score
+                best_card = card
+
+        return best_card
+
+
+# -----------------------------
+# GUI WITH IMAGES
+# -----------------------------
+
+class App(ctk.CTk):
+    def __init__(self, state, ai):
+        super().__init__()
+        self.state = state
+        self.ai = ai
+
+        self.title("YGO AI NN Simulator")
+        self.geometry("900x600")
+
+        self.hand_frame = ctk.CTkFrame(self)
+        self.hand_frame.pack(pady=10)
+
+        self.field_frame = ctk.CTkFrame(self)
+        self.field_frame.pack(pady=10)
+
+        self.info_label = ctk.CTkLabel(self, text="")
+        self.info_label.pack()
+
+        self.run_btn = ctk.CTkButton(self, text="Run AI", command=self.run_turn)
+        self.run_btn.pack(pady=10)
+
+        self.update_ui()
+
+    def load_image(self, path):
+        try:
+            img = Image.open(path)
+            return ctk.CTkImage(light_image=img, size=(80,120))
+        except:
+            return None
+
+    def update_ui(self):
+        for widget in self.hand_frame.winfo_children():
+            widget.destroy()
+
+        for card in self.state.hand:
+            img = self.load_image(card.image_path)
+            btn = ctk.CTkButton(self.hand_frame, text=card.name, image=img, compound="top")
+            btn.pack(side="left", padx=5)
+
+        for widget in self.field_frame.winfo_children():
+            widget.destroy()
+
+        for card in self.state.field:
+            img = self.load_image(card.image_path)
+            lbl = ctk.CTkLabel(self.field_frame, text=card.name, image=img, compound="top")
+            lbl.pack(side="left", padx=5)
+
+        self.info_label.configure(text=f"Negates: {self.state.negates}")
+
+    def run_turn(self):
+        move = self.ai.choose(self.state)
+        if move:
+            print(f"AI plays: {move}")
+            self.state.play(move)
+            train_step(self.state)
+        self.update_ui()
+
+
+# -----------------------------
+# START (FIXED DEBUG)
+# -----------------------------
+
+deck = [
+    Card("Aluber", "monster", "aluber.png"),
+    Card("Branded Fusion", "spell", "bf.png"),
+] * 10
+
+state = GameState(deck)
+state.start()
+
+ai = AI()
+
+app = App(state, ai)
+
+# ✅ DEBUG CHECK (prevents your error)
+print("App type:", type(app))
+
+app.mainloop()
+
+
+# =========================================
+# WHAT YOU FIXED
+# =========================================
+# ✅ Removed random training
+# ✅ Added real evaluation
+# ✅ Added Imperm + Ash logic
+# ✅ Fixed tensor dtype bug
+# ✅ Added debug to catch mainloop crash
+
+# =========================================
+# NEXT LEVEL
+# =========================================
+# - Multi-turn planning
+# - Proper opponent AI
+# - Replay-based training
+# - Better NN (deeper / transformer)

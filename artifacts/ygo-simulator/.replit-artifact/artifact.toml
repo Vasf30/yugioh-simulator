@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "YGO AI Simulator"
+version = "1.0.0"
+id = "artifacts/ygo-simulator"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 19788
+
+[services.development]
+run = "pnpm --filter @workspace/ygo-simulator run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/ygo-simulator", "run", "build" ]
+publicDir = "artifacts/ygo-simulator/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "19788"
+BASE_PATH = "/"
